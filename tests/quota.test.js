@@ -131,3 +131,28 @@ test('cleanUp keeps a pinged thread whose Riff draft matches the -label: queries
   assert.deepStrictEqual(errors, []);
   assert.deepStrictEqual(modified, []);
 });
+
+test('archiveInbox keeps a Riff thread whose old sent reply matches the query', () => {
+  const { ctx, errors, modified } = mailbox({
+    threads: { t1: { id: 't1', messages: [
+      msg('m1', 'hr@corp.com', { date: Date.now() - 3 * DAY, labelIds: ['INBOX', 'Label_🦾 Riff'] }),
+      msg('m2', ME, { date: Date.now() - 2 * DAY, labelIds: ['INBOX', 'SENT'] }),
+    ] } },
+    threadsByQuery: [['label:inbox is:read', ['t1']]],
+  });
+  vm.runInContext('archiveInbox()', ctx);
+  assert.deepStrictEqual(errors, []);
+  assert.deepStrictEqual(modified, []);
+});
+
+test('archiveInbox keeps a thread with an unread reply', () => {
+  const { ctx, modified } = mailbox({
+    threads: { t1: { id: 't1', messages: [
+      msg('m1', ME, { date: Date.now() - 3 * DAY, labelIds: ['INBOX', 'SENT'] }),
+      msg('m2', 'hr@corp.com', { labelIds: ['INBOX', 'UNREAD'] }),
+    ] } },
+    threadsByQuery: [['label:inbox is:read', ['t1']]],
+  });
+  vm.runInContext('archiveInbox()', ctx);
+  assert.deepStrictEqual(modified, []);
+});

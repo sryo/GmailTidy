@@ -24,7 +24,10 @@ function cleanUp() {
 }
 
 function archiveInbox() {
-  const ids = searchIds_('label:inbox is:read older_than:' + ARCHIVE_INBOX_AGE_DAYS + 'd -label:pinned -label:snoozed -label:"' + LABEL_PING + '" -label:"' + LABEL_AUTOREPLY + '"');
+  // is:read and -label: match per message, and a sent reply never carries 🦾, ↩️ or UNREAD; recheck the thread.
+  const keepIds = ['UNREAD', labelId_(LABEL_PING), labelId_(LABEL_AUTOREPLY)];
+  const ids = getThreads_(searchIds_('label:inbox is:read older_than:' + ARCHIVE_INBOX_AGE_DAYS + 'd -label:pinned -label:snoozed -label:"' + LABEL_PING + '" -label:"' + LABEL_AUTOREPLY + '"'))
+    .filter(t => !hasAnyLabel_(t, keepIds)).map(t => t.id);
   if (ids.length === 0) return;
   console.log('📦 Archiving ' + ids.length + ' read threads' + subjects_(ids));
   modifyThreads_(ids, [], ['INBOX']);
@@ -45,9 +48,10 @@ function nudge() {
   const pinged = trackingIndex_(TRACKING_TYPE_PINGED);
   const unpinged = searchIds_('label:sent older_than:' + NUDGE_PICKUP_DAYS + 'd newer_than:' + NUDGE_WINDOW_DAYS + 'd -filename:ics -is:muted -label:done -label:pinned -label:snoozed -label:"' + LABEL_PING + '" -label:' + LABEL_PRETRASH + ' -label:"' + LABEL_AUTOREPLY + '" -label:"' + LABEL_VOICE + '" -in:trash')
     .filter(id => !pinged[id]);
+  const skipIds = [labelId_(LABEL_PING), labelId_(LABEL_AUTOREPLY), labelId_(LABEL_PRETRASH), labelId_(LABEL_VOICE)];
   const candidates = getThreads_(unpinged).filter(t => {
     const last = t.messages.filter(m => !m.draft).pop();
-    return last && isFromMe_(last.from) && !isFromMe_(last.to)
+    return last && !hasAnyLabel_(t, skipIds) && isFromMe_(last.from) && !isFromMe_(last.to)
       && businessDaysSince_(last.date, Date.now()) >= NUDGE_PICKUP_DAYS
       && asksQuestion_(last.id);
   }).map(t => t.id);
