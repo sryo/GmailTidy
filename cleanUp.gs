@@ -85,6 +85,9 @@ function salvagePretrashOnSignals_() {
   // label:sent (not from:me): from:me false-matches forwarded mail from Send-As aliases.
   const ids = searchIds_('label:' + LABEL_PRETRASH + ' (is:starred OR is:important OR label:sent OR label:"' + LABEL_AUTOREPLY + '" OR label:"' + LABEL_PING + '")');
   if (ids.length === 0) return;
+  // Star or important on a 🗑️ thread keeps its sender too; reply is covered by hasWrittenTo_.
+  const kept = searchIds_('label:' + LABEL_PRETRASH + ' (is:starred OR is:important)');
+  if (kept.length > 0) setSenderFilter_(getThreads_(kept).map(senderOf_), SENDER_FILTER_KEEP);
   console.log('🗑️ Salvaging ' + ids.length + ' pretrashed threads with KEEP signals' + subjects_(ids));
   modifyThreads_(ids, [], [labelId_(LABEL_PRETRASH)]);
 }
@@ -168,9 +171,11 @@ function preTrashLowPriority() {
   // remembered as salvaged so the thread isn't re-read every run.
   const fresh = candidates.filter(t => !pretrashedAt[t.id]);
   const kept = fresh.filter(t => hasWrittenTo_(senderOf_(t)));
-  const newlySalvaged = candidates.filter(t => pretrashedAt[t.id]).concat(kept);
+  const handSalvaged = candidates.filter(t => pretrashedAt[t.id]);
+  const newlySalvaged = handSalvaged.concat(kept);
   const threads = fresh.filter(t => !kept.includes(t));
 
+  if (handSalvaged.length > 0) setSenderFilter_(handSalvaged.map(senderOf_), SENDER_FILTER_KEEP);
   if (newlySalvaged.length > 0) {
     console.log('🗑️ Remembering ' + newlySalvaged.length + ' salvaged threads' + subjects_(newlySalvaged));
     recordTrackingRows(newlySalvaged.map(t => t.id), TRACKING_TYPE_SALVAGED);
@@ -185,19 +190,23 @@ function preTrashLowPriority() {
 function pretrash_(threads) {
   const pretrash = labelId_(LABEL_PRETRASH);
   const done = [];
-  for (const t of threads) {
-    const remove = t.labelIds.filter(id => id.startsWith(USER_LABEL_ID_PREFIX) && id !== pretrash).concat('INBOX', 'IMPORTANT');
-    if (modifyThreads_([t.id], [pretrash], remove).length === 0) break;
-    done.push(t.id);
+  // finally: a 🗑️ thread left without a row would read as hand-trashed and filter its sender.
+  try {
+    for (const t of threads) {
+      const remove = t.labelIds.filter(id => id.startsWith(USER_LABEL_ID_PREFIX) && id !== pretrash).concat('INBOX', 'IMPORTANT');
+      if (modifyThreads_([t.id], [pretrash], remove).length === 0) break;
+      done.push(t.id);
+    }
+  } finally {
+    recordTrackingRows(done, TRACKING_TYPE_PRETRASHED);
   }
-  recordTrackingRows(done, TRACKING_TYPE_PRETRASHED);
 }
 
 // Recurring automated mail (same sender, same subject once digits are masked): only the newest stays.
 // Attachments are exempt so statements and invoices are never collapsed.
 function keepNewest_() {
   const salvaged = trackingTimes_(TRACKING_TYPE_SALVAGED);
-  const threads = getThreads_(searchIds_('category:updates -has:attachment -label:' + LABEL_PRETRASH + ' -is:starred -label:pinned -label:snoozed -label:sent -label:"' + LABEL_AUTOREPLY + '" -label:"' + LABEL_PING + '" -label:"' + LABEL_VOICE + '" -label:"' + LABEL_PUBLIC + '" -in:trash', KEEP_NEWEST_SCAN_LIMIT));
+  const threads = getThreads_(searchIds_('category:updates -has:attachment -label:' + LABEL_PRETRASH + ' -is:important -is:starred -label:pinned -label:snoozed -label:sent -label:"' + LABEL_AUTOREPLY + '" -label:"' + LABEL_PING + '" -label:"' + LABEL_VOICE + '" -label:"' + LABEL_PUBLIC + '" -in:trash', KEEP_NEWEST_SCAN_LIMIT));
   const seen = new Set();
   const older = [];
   threads.forEach(t => {
@@ -223,16 +232,50 @@ function filterHandTrashedSenders_() {
   const pretrashedAt = trackingTimes_(TRACKING_TYPE_PRETRASHED);
   const threads = getThreads_(searchIds_('label:' + LABEL_PRETRASH + ' -in:trash').filter(id => !pretrashedAt[id]));
   if (threads.length === 0) return;
-  const filtered = new Set((Gmail.Users.Settings.Filters.list('me').filter || [])
-    .map(f => ((f.criteria && f.criteria.from) || '').toLowerCase()));
-  const senders = new Set(threads.map(senderOf_).filter(a => a && !filtered.has(a)));
-  if (senders.size > 0) {
-    senders.forEach(from => {
-      Gmail.Users.Settings.Filters.create({ criteria: { from }, action: { addLabelIds: [labelId_(LABEL_PRETRASH)], removeLabelIds: ['INBOX', 'IMPORTANT'] } }, 'me');
-      console.log('🗑️ Pretrashing future mail from ' + from);
-    });
-  }
+  setSenderFilter_(threads.map(senderOf_), SENDER_FILTER_TRASH);
   pretrash_(threads);
+}
+
+// One Gmail filter per sender, set by the latest gesture: a trash filter sends their mail to 🗑️,
+// a keep filter marks it important. Setting one deletes the other.
+function setSenderFilter_(senders, kind) {
+  const pretrash = labelId_(LABEL_PRETRASH);
+  const filters = sortSenderFilters_(Gmail.Users.Settings.Filters.list('me').filter || [], pretrash);
+  const other = kind === SENDER_FILTER_KEEP ? SENDER_FILTER_TRASH : SENDER_FILTER_KEEP;
+  const action = kind === SENDER_FILTER_KEEP
+    ? { addLabelIds: ['IMPORTANT'] }
+    : { addLabelIds: [pretrash], removeLabelIds: ['INBOX', 'IMPORTANT'] };
+  new Set(senders.filter(Boolean)).forEach(from => {
+    if (filters[other][from]) Gmail.Users.Settings.Filters.remove('me', filters[other][from]);
+    if (filters[kind][from]) return;
+    Gmail.Users.Settings.Filters.create({ criteria: { from }, action }, 'me');
+    console.log((kind === SENDER_FILTER_KEEP ? '⭐ Keeping' : '🗑️ Pretrashing') + ' future mail from ' + from);
+  });
+}
+
+// {trash: {from: filterId}, keep: {from: filterId}} for the from-only filters setSenderFilter_ makes.
+function sortSenderFilters_(filters, pretrashId) {
+  const out = { [SENDER_FILTER_TRASH]: {}, [SENDER_FILTER_KEEP]: {} };
+  filters.forEach(f => {
+    const from = ((f.criteria && f.criteria.from) || '').toLowerCase();
+    const action = f.action || {};
+    const add = action.addLabelIds || [];
+    if (!from || Object.keys(f.criteria).length !== 1) return;
+    if (add.includes(pretrashId)) out[SENDER_FILTER_TRASH][from] = f.id;
+    else if (add.length === 1 && add[0] === 'IMPORTANT' && !action.removeLabelIds) out[SENDER_FILTER_KEEP][from] = f.id;
+  });
+  return out;
+}
+
+// One-off, run from the editor: keep filters for senders rescued by hand before rescues kept senders.
+function keepRescuedSenders() {
+  const found = new Set();
+  Object.keys(trackingTimes_(TRACKING_TYPE_SALVAGED)).forEach(id => {
+    try { found.add(senderOf_(getThread_(id))); } catch (e) { /* thread deleted since */ }
+  });
+  const senders = [...found].filter(a => a && !hasWrittenTo_(a));
+  console.log('⭐ Rescued senders: ' + senders.join(', '));
+  setSenderFilter_(senders, SENDER_FILTER_KEEP);
 }
 
 function deleteOlder() {

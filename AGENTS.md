@@ -57,6 +57,7 @@ labels. Manual gestures the system reads as signal:
 - Mark **important** = "I want to see this."
 - Mark **unimportant** = "I don't care."
 - Apply **🗑️** by hand = filter the sender: a Gmail filter sends their future mail to 🗑️. Delete the filter in Gmail Settings to undo.
+- Star or mark important a **🗑️** thread = keep the sender: a Gmail filter marks their future mail important. Delete the filter in Gmail Settings to undo.
 - Remove **🗑️** = salvage; the thread should be kept.
 - Star / apply **pinned** / **snoozed** = explicit positive.
 - Apply **↩️** = reply later; thread returns to Hot and is tracked like an auto-ping.
@@ -76,6 +77,7 @@ A spreadsheet named `GmailTidy (<email>)` with one tab (`Tracking`) carries five
 - Pretrash takes any inbox thread not marked important. Mail from anyone you've written to (`label:sent to:`) is never auto-pretrashed.
 - Recurring automated mail in `category:updates` without attachments (same sender, same subject with digits masked) keeps only its newest copy; older ones are pretrashed.
 - A 🗑️ thread without a pretrashed row got it by hand or from such a filter; its sender gets a Gmail filter (add 🗑️, skip inbox, never important) once.
+- A 🗑️ thread starred, marked important, or salvaged by hand in the inbox gives its sender a keep filter (mark important). A sender has one filter of these two kinds; the latest gesture replaces the other.
 - Pinned threads are always promoted to important.
 - Stash requires `is:important has:attachment`.
 - Bunch only labels importants from the last `BUNCH_WINDOW_DAYS`, never by the user's own address.

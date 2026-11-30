@@ -79,6 +79,17 @@ test('recurringSubjectKey_ masks numbers so recurring mail groups', () => {
   assert.notStrictEqual(key('Build passed'), key('Build failed'));
 });
 
+test('sortSenderFilters_ tells trash filters from keep filters and skips the rest', () => {
+  const sorted = run('sortSenderFilters_')([
+    { id: 't', criteria: { from: 'Spam@X.com' }, action: { addLabelIds: ['Label_9'], removeLabelIds: ['INBOX', 'IMPORTANT'] } },
+    { id: 'k', criteria: { from: 'bills@y.com' }, action: { addLabelIds: ['IMPORTANT'] } },
+    { id: 'own', criteria: { from: 'dad@z.com' }, action: { addLabelIds: ['IMPORTANT'], removeLabelIds: ['SPAM'] } },
+    { id: 'q', criteria: { from: 'a@b.com', subject: 'x' }, action: { addLabelIds: ['Label_9'] } },
+    { id: 'n', criteria: { query: 'Unsubscribe' }, action: { removeLabelIds: ['IMPORTANT'] } },
+  ], 'Label_9');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(sorted)), { trash: { 'spam@x.com': 't' }, keep: { 'bills@y.com': 'k' } });
+});
+
 test('stripQuotedReplyHistory_ drops quoted history', () => {
   assert.strictEqual(run('stripQuotedReplyHistory_')('Yes.\n\nOn Mon, A wrote:\n> old'), 'Yes.');
 });
