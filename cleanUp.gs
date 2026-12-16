@@ -37,7 +37,8 @@ function ping() {
   const pinged = trackingIndex_(TRACKING_TYPE_PINGED);
   const unpinged = searchIds_('is:read older_than:' + PING_PICKUP_DAYS + 'd newer_than:' + PING_EXPIRE_DAYS + 'd -label:sent -is:muted -label:done -label:pinned -label:snoozed -label:"' + LABEL_PING + '" -label:' + LABEL_PRETRASH + ' -label:"' + LABEL_AUTOREPLY + '" -label:"' + LABEL_VOICE + '" -in:trash')
     .filter(id => !pinged[id]);
-  const candidates = getThreads_(unpinged).filter(t => t.messages.length === 1).map(t => t.id);
+  // A lone unsent draft is read and unsent too; it's yours to finish, not a forgotten read.
+  const candidates = getThreads_(unpinged).filter(t => t.messages.length === 1 && !t.messages[0].draft).map(t => t.id);
   if (candidates.length === 0) return;
   console.log('↩️ Pinging ' + candidates.length + ' forgotten reads' + subjects_(candidates));
   applyPingTo_(candidates, [labelId_(LABEL_PING)]);

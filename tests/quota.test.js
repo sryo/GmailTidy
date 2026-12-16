@@ -132,6 +132,16 @@ test('cleanUp keeps a pinged thread whose Riff draft matches the -label: queries
   assert.deepStrictEqual(modified, []);
 });
 
+test('ping leaves a standalone draft alone', () => {
+  const { ctx, errors, modified } = mailbox({
+    threads: { t1: { id: 't1', messages: [msg('m1', ME, { to: 'shop@corp.com', date: Date.now() - 3 * DAY, labelIds: ['DRAFT'] })] } },
+    threadsByQuery: [['is:read older_than:', ['t1']]],
+  });
+  vm.runInContext('ping()', ctx);
+  assert.deepStrictEqual(errors, []);
+  assert.deepStrictEqual(modified, []);
+});
+
 test('archiveInbox keeps a Riff thread whose old sent reply matches the query', () => {
   const { ctx, errors, modified } = mailbox({
     threads: { t1: { id: 't1', messages: [
